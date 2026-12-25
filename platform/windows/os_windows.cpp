@@ -2764,9 +2764,6 @@ bool OS_Windows::_test_create_rendering_device_and_gl(const String &p_display_dr
 #define IAT_HOOK_CALL
 #endif
 
-using GetProcAddressType = FARPROC(__stdcall *)(HMODULE, LPCSTR);
-GetProcAddressType Original_GetProcAddress = nullptr;
-
 using HidD_GetProductStringType = BOOLEAN(__stdcall *)(HANDLE, void *, ULONG);
 HidD_GetProductStringType Original_HidD_GetProductString = nullptr;
 
@@ -2821,10 +2818,11 @@ IAT_HOOK_CALL FARPROC __stdcall Hook_GetProcAddress(HMODULE p_module, LPCSTR p_n
 	if (String(p_name) == "HidD_GetProductString") {
 		return (FARPROC)(LPVOID)Hook_HidD_GetProductString;
 	}
-	if (Original_GetProcAddress) {
-		return Original_GetProcAddress(p_module, p_name);
-	}
-	return nullptr;
+	// Only dinput8's import table is patched, so this reaches the real function.
+	// Don't go through a pointer saved by `install_iat_hook()`: dinput8 can call this hook
+	// from another thread before that pointer is stored, and returning null to its delay-load
+	// helper ends the process with 0xC06D007F.
+	return GetProcAddress(p_module, p_name);
 }
 
 LPVOID install_iat_hook(const String &p_target, const String &p_module, const String &p_symbol, LPVOID p_hook_func) {
@@ -2863,7 +2861,7 @@ LPVOID install_iat_hook(const String &p_target, const String &p_module, const St
 OS_Windows::OS_Windows(HINSTANCE _hInstance) {
 	hInstance = _hInstance;
 
-	Original_GetProcAddress = (GetProcAddressType)install_iat_hook("dinput8.dll", "kernel32.dll", "GetProcAddress", (LPVOID)Hook_GetProcAddress);
+	install_iat_hook("dinput8.dll", "kernel32.dll", "GetProcAddress", (LPVOID)Hook_GetProcAddress);
 	Original_HidD_GetProductString = (HidD_GetProductStringType)install_iat_hook("dinput8.dll", "hid.dll", "HidD_GetProductString", (LPVOID)Hook_HidD_GetProductString);
 
 	_init_encodings();
